@@ -1,0 +1,225 @@
+<!--
+Poison-dart-frog-genetics-starter.html
+A beginner-friendly single-file static site to catalog poison-dart frogs and simple genetic info.
+How to use:
+ 1) Save this file as `index.html`.
+ 2) Open locally in your browser to preview.
+ 3) To publish: create a GitHub repo and enable GitHub Pages, or drop the file into Netlify/Vercel (see README links below).
+
+What it does:
+ - Loads an embedded sample dataset (array `speciesData`).
+ - Shows searchable/filterable cards.
+ - Click a card to see detail (including genetics fields).
+ - Add new entries via the form (saved to localStorage in your browser).
+ - Small, commented code so you can extend later.
+
+Next steps (if you want more later):
+ - Replace localStorage with a real backend (Flask/Django/Node + DB) or use Airtable/Strapi.
+ - Add image upload, user accounts, advanced genotype search.
+ - Convert to React/Vue for larger features.
+-->
+
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>箭毒蛙基因分類 - 範例</title>
+  <style>
+    :root{font-family:Inter,system-ui,Segoe UI,Arial,sans-serif;color:#111}
+    body{margin:0;padding:24px;background:#f6f7fb}
+    header{display:flex;align-items:center;gap:16px}
+    h1{margin:0;font-size:20px}
+    .controls{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap}
+    input,select,button,textarea{padding:8px;border-radius:6px;border:1px solid #ccc}
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:12px}
+    .card{background:#fff;padding:12px;border-radius:10px;box-shadow:0 6px 18px rgba(15,15,15,0.06);cursor:pointer}
+    .card h3{margin:0 0 6px 0}
+    .pill{display:inline-block;padding:4px 8px;border-radius:999px;font-size:12px;border:1px solid #eee;margin-right:6px}
+    .modal{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,0.35)}
+    .modal .dialog{width:min(720px,96%);background:#fff;padding:18px;border-radius:12px}
+    form{display:grid;gap:8px}
+    label{font-size:13px}
+    footer{margin-top:18px;font-size:13px;color:#555}
+    .small{font-size:13px;color:#666}
+  </style>
+</head>
+<body>
+  <header>
+    <img src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='44' height='44'><rect rx='10' width='44' height='44' fill='%23007bff'/><text x='50%' y='55%' font-size='20' text-anchor='middle' fill='white' font-family='Arial'>DF</text></svg>" alt="logo">
+    <div>
+      <h1>箭毒蛙基因分類 — 範例網站</h1>
+      <div class="small">靜態、單檔範例；無伺服器，適合初學者快速上手。</div>
+    </div>
+  </header>
+
+  <section class="controls">
+    <input id="search" placeholder="搜尋：物種、顏色、基因座..." style="min-width:220px">
+    <select id="filterGenus"><option value="">所有屬</option></select>
+    <select id="filterColor"><option value="">所有顏色</option></select>
+    <button id="btnAdd">新增物種</button>
+    <button id="btnExport">匯出 JSON</button>
+  </section>
+
+  <div class="grid" id="cards"></div>
+
+  <div class="modal" id="modal">
+    <div class="dialog" role="dialog" aria-modal="true">
+      <div id="modalContent"></div>
+      <div style="text-align:right;margin-top:12px"><button id="closeModal">關閉</button></div>
+    </div>
+  </div>
+
+  <!-- 新增/編輯表單（預設隱藏） -->
+  <div class="modal" id="formModal">
+    <div class="dialog">
+      <h3 id="formTitle">新增物種</h3>
+      <form id="entryForm">
+        <label>屬（genus）<input name="genus" required></label>
+        <label>種（species）<input name="species" required></label>
+        <label>常見名（commonName）<input name="commonName"></label>
+        <label>顏色標記（colorTags，逗號分隔）<input name="colorTags"></label>
+        <label>基因標記（genotype，簡短說明）<textarea name="genotype" rows="2"></textarea></label>
+        <label>備註（notes）<textarea name="notes" rows="2"></textarea></label>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
+          <button type="reset">清除</button>
+          <button type="submit">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <footer>
+    這是一個開端：若要上線請參考 GitHub Pages / Netlify / Vercel。要連接資料庫或使用登入，建議使用 Node/Django 或 Headless CMS (Airtable/Strapi)。
+  </footer>
+
+  <script>
+    // ---------- sample data ----------
+    const sampleData = [
+      {id: 'oophaga-anchicayensis', genus: 'Oophaga', species: 'anchicayensis', commonName: 'Anchicayensis', colorTags: ['orange','black'], genotype: 'A locus: aa; B locus: Bb', notes: '分佈於哥倫比亞西南'},
+      {id: 'dendrobates-tinctorius', genus: 'Dendrobates', species: 'tinctorius', commonName: 'Dyeing Poison Frog', colorTags: ['blue','yellow'], genotype: '色帶變異多；多態群體', notes: '常見於亞馬遜'}
+    ];
+
+    // ---------- persistence: localStorage ----------
+    const STORAGE_KEY = 'pdf_species_v1';
+    function loadData(){
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if(raw) return JSON.parse(raw);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(sampleData));
+      return sampleData;
+    }
+    let speciesData = loadData();
+
+    // ---------- UI helpers ----------
+    const cards = document.getElementById('cards');
+    const searchEl = document.getElementById('search');
+    const filterGenus = document.getElementById('filterGenus');
+    const filterColor = document.getElementById('filterColor');
+
+    function unique(arr){return [...new Set(arr)];}
+
+    function refreshFilters(){
+      const genera = unique(speciesData.map(s=>s.genus)).sort();
+      filterGenus.innerHTML = '<option value="">所有屬</option>' + genera.map(g=>`<option value="${g}">${g}</option>`).join('');
+      const colors = unique(speciesData.flatMap(s=>s.colorTags||[])).sort();
+      filterColor.innerHTML = '<option value="">所有顏色</option>' + colors.map(c=>`<option value="${c}">${c}</option>`).join('');
+    }
+
+    function renderCards(list){
+      if(list.length===0){cards.innerHTML = '<div class="small">找不到結果</div>';return}
+      cards.innerHTML = list.map(s=>`
+        <div class="card" data-id="${s.id}">
+          <h3>${s.genus} ${s.species}</h3>
+          <div class="small">${s.commonName||''}</div>
+          <div style="margin-top:8px">${(s.colorTags||[]).map(c=>`<span class="pill">${c}</span>`).join('')}</div>
+          <div class="small" style="margin-top:8px">${(s.genotype||'—')}</div>
+        </div>
+      `).join('');
+
+      // attach click
+      document.querySelectorAll('.card').forEach(el=>el.addEventListener('click', ()=>{
+        const id = el.getAttribute('data-id'); showDetails(id);
+      }));
+    }
+
+    function showDetails(id){
+      const item = speciesData.find(s=>s.id===id);
+      if(!item) return;
+      const modal = document.getElementById('modal');
+      const content = document.getElementById('modalContent');
+      content.innerHTML = `
+        <h2>${item.genus} ${item.species}</h2>
+        <div class="small">${item.commonName||''}</div>
+        <p><strong>顏色：</strong>${(item.colorTags||[]).join(', ')}</p>
+        <p><strong>基因（genotype）：</strong><br>${item.genotype||'無'}</p>
+        <p><strong>備註：</strong><br>${item.notes||''}</p>
+      `;
+      modal.style.display = 'flex';
+    }
+
+    document.getElementById('closeModal').addEventListener('click', ()=>{
+      document.getElementById('modal').style.display = 'none';
+    });
+
+    // ---------- search & filter ----------
+    function applyFilters(){
+      const q = searchEl.value.trim().toLowerCase();
+      const g = filterGenus.value;
+      const c = filterColor.value;
+      let result = speciesData.filter(s=>{
+        if(g && s.genus!==g) return false;
+        if(c && !(s.colorTags||[]).includes(c)) return false;
+        if(!q) return true;
+        const text = `${s.genus} ${s.species} ${s.commonName||''} ${(s.colorTags||[]).join(' ')} ${s.genotype||''} ${s.notes||''}`.toLowerCase();
+        return text.includes(q);
+      });
+      renderCards(result);
+    }
+
+    searchEl.addEventListener('input', applyFilters);
+    filterGenus.addEventListener('change', applyFilters);
+    filterColor.addEventListener('change', applyFilters);
+
+    // ---------- add / export ----------
+    const btnAdd = document.getElementById('btnAdd');
+    const formModal = document.getElementById('formModal');
+    const entryForm = document.getElementById('entryForm');
+    const btnExport = document.getElementById('btnExport');
+
+    btnAdd.addEventListener('click', ()=>{
+      formModal.style.display = 'flex';
+      document.getElementById('formTitle').innerText = '新增物種';
+    });
+
+    formModal.addEventListener('click', (e)=>{ if(e.target===formModal) formModal.style.display='none'; });
+
+    entryForm.addEventListener('submit',(e)=>{
+      e.preventDefault();
+      const fd = new FormData(entryForm);
+      const obj = {
+        id: (fd.get('genus')+'-'+fd.get('species')).toLowerCase().replace(/\s+/g,'-'),
+        genus: fd.get('genus'),
+        species: fd.get('species'),
+        commonName: fd.get('commonName'),
+        colorTags: (fd.get('colorTags')||'').split(',').map(s=>s.trim()).filter(Boolean),
+        genotype: fd.get('genotype'),
+        notes: fd.get('notes')
+      };
+      speciesData.unshift(obj);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(speciesData));
+      entryForm.reset();
+      formModal.style.display='none';
+      refreshFilters(); applyFilters();
+    });
+
+    btnExport.addEventListener('click', ()=>{
+      const blob = new Blob([JSON.stringify(speciesData,null,2)], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'species-export.json'; a.click(); URL.revokeObjectURL(url);
+    });
+
+    // ---------- init ----------
+    refreshFilters(); applyFilters();
+  </script>
+</body>
+</html>
